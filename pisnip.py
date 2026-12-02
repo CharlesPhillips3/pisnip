@@ -39,7 +39,11 @@ except ImportError:
     sys.exit(1)
 
 APP_NAME = "PiSnip"
-VERSION = "1.2"
+VERSION = "1.3"
+GITHUB_REPO = "CharlesPhillips3/pisnip"
+GITHUB_PAGE = f"https://github.com/{GITHUB_REPO}"
+RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main"
+INSTALL_CMD = f"curl -fsSL {RAW_BASE}/get.sh | bash"
 HOME = os.path.expanduser("~")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "pisnip")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
@@ -594,6 +598,14 @@ def draw_icon(name, px=20, color="#1f1f1f"):
     elif name == "pin":
         d.polygon(P((7, 2.5), (13, 2.5), (12, 8), (15, 11), (5, 11), (8, 8)), outline=255, width=w)
         d.line(P((10, 11), (10, 17.5)), fill=255, width=w)
+    elif name == "update":
+        d.arc(box(3, 3, 17, 17), start=-60, end=250, fill=255, width=w)
+        d.polygon(P((14.2, 1.8), (17.8, 5.6), (12.6, 6.6)), fill=255)
+        d.line(P((10, 7), (10, 13)), fill=255, width=w)
+        d.line(P((7.5, 10.5), (10, 13.2), (12.5, 10.5)), fill=255, width=w)
+    elif name == "link":
+        d.rounded_rectangle(box(1.5, 7, 10.5, 13), radius=3 * k, outline=255, width=w)
+        d.rounded_rectangle(box(9.5, 7, 18.5, 13), radius=3 * k, outline=255, width=w)
     elif name == "info":
         d.ellipse(box(2.5, 2.5, 17.5, 17.5), outline=255, width=w)
         d.line(P((10, 9), (10, 14)), fill=255, width=w)
@@ -604,6 +616,55 @@ def draw_icon(name, px=20, color="#1f1f1f"):
     solid = Image.new("RGBA", (px, px), hex_rgba(color))
     solid.putalpha(m)
     return solid
+
+
+# ---------------------------------------------------------------- updates
+def version_key(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "0"))
+
+
+def fetch_latest():
+    """Download the newest pisnip.py from GitHub. Returns (version, code_bytes, None) or (None, None, reason)."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"{RAW_BASE}/pisnip.py?t={int(time.time())}",
+                                     headers={"Cache-Control": "no-cache", "User-Agent": "pisnip"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            code = r.read(8 * 1024 * 1024)
+    except Exception as e:  # noqa
+        msg = str(e)
+        if "not yet valid" in msg or "certificate has expired" in msg or "CERTIFICATE_VERIFY_FAILED" in msg:
+            return None, None, ("GitHub's security certificate didn't check out. That almost always means the Pi's "
+                                f"date is wrong (it thinks today is {datetime.date.today():%b %d, %Y}).\n\n"
+                                "Fix the clock, then try again:\n  sudo timedatectl set-ntp true")
+        return None, None, f"Couldn't reach GitHub. Is the Pi online?\n\n({msg})"
+    m = re.search(rb'^VERSION = "([\d.]+)"', code, re.M)
+    if not m or b"def main()" not in code:
+        return None, None, "The file on GitHub doesn't look like PiSnip, so nothing was changed."
+    return m.group(1).decode(), code, None
+
+
+def install_update(code):
+    """Swap in the new pisnip.py (checked first so a bad download can't break PiSnip). Returns the path."""
+    target = os.path.realpath(os.path.abspath(__file__))
+    folder = os.path.dirname(target)
+    fd, tmp = tempfile.mkstemp(prefix=".pisnip-new-", suffix=".py", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(code)
+        import py_compile
+        py_compile.compile(tmp, doraise=True, cfile=tmp + "c")
+        os.remove(tmp + "c")
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, target)
+    except Exception:
+        for x in (tmp, tmp + "c"):
+            try:
+                os.remove(x)
+            except OSError:
+                pass
+        raise
+    return target
 
 
 class Tooltip:
@@ -2406,6 +2467,14 @@ class SettingsDialog:
         ttk.Button(f, text="Add icons", command=self._icons).grid(row=r, column=2, pady=(4, 0))
         r += 1
 
+        section("Version")
+        ttk.Label(f, text=f"{APP_NAME} {VERSION}   ·   {GITHUB_PAGE}", foreground="#555").grid(row=r, column=0, columnspan=2, sticky="w")
+        vb = ttk.Frame(f)
+        vb.grid(row=r, column=2, sticky="e")
+        ttk.Button(vb, text="Check for updates", command=lambda: app.check_for_update(self.top)).pack(side="left")
+        ttk.Button(vb, text="Install link", command=lambda: app.show_install_link(self.top)).pack(side="left", padx=(4, 0))
+        r += 1
+
         section("System check")
         ttk.Label(f, text=system_report(), foreground="#555", justify="left").grid(row=r, column=0, columnspan=3, sticky="w")
         r += 1
@@ -2554,7 +2623,7 @@ class App:
         r.configure(bg=BG)
         ic = self._icons = {n: ImageTk.PhotoImage(draw_icon(n, 20, FG)) for n in
                             ("camera", "video", "rectangle", "window", "freeform", "full", "clock", "more",
-                             "folder", "open", "gear", "keyboard", "pin", "info")}
+                             "folder", "open", "gear", "keyboard", "pin", "update", "link", "info")}
         ic["plus"] = ImageTk.PhotoImage(draw_icon("plus", 18, "#ffffff"))
         ic["camera_on"] = ImageTk.PhotoImage(draw_icon("camera", 20, ACCENT))
         ic["video_on"] = ImageTk.PhotoImage(draw_icon("video", 20, ACCENT))
@@ -2629,8 +2698,12 @@ class App:
                       command=lambda: messagebox.showinfo(APP_NAME, "\n".join(setup_hotkeys()) +
                                                           "\n\nIf a shortcut doesn't work yet, log out and back in.", parent=self.root))
         m.add_separator()
+        m.add_command(label=f"  Check for updates  (v{VERSION})", image=ic["update"], compound="left",
+                      command=lambda: self.check_for_update(self.root))
+        m.add_command(label="  Install link…", image=ic["link"], compound="left",
+                      command=lambda: self.show_install_link(self.root))
         m.add_command(label="  About", image=ic["info"], compound="left",
-                      command=lambda: messagebox.showinfo(APP_NAME, f"{APP_NAME} {VERSION}\nA Snipping Tool for Raspberry Pi.", parent=self.root))
+                      command=lambda: messagebox.showinfo(APP_NAME, f"{APP_NAME} {VERSION}\nA Snipping Tool for Raspberry Pi.\n\n{GITHUB_PAGE}", parent=self.root))
         more["menu"] = m
         more.grid(row=0, column=3, padx=(10, 0))
         Tooltip(more, "See more")
@@ -2718,6 +2791,99 @@ class App:
 
     def open_settings(self, parent=None):
         SettingsDialog(self, parent)
+
+    # ---------- updates
+    def check_for_update(self, parent=None):
+        parent = parent or self.root
+        if getattr(self, "_updating", False):
+            return
+        self._updating = True
+        self.dialogs += 1   # keep PiSnip open while we check, even if the main window is closed
+        busy = tk.Toplevel(parent)
+        busy.title(APP_NAME)
+        busy.resizable(False, False)
+        busy.transient(parent)
+        ttk.Label(busy, text="Checking GitHub for a newer PiSnip…", padding=18).pack()
+
+        def work():
+            res = fetch_latest()
+            self.root.after(0, lambda: shown(*res))
+
+        def finish():
+            self._updating = False
+            self.dialogs -= 1
+            self.check_exit()
+
+        def shown(new, code, err):
+            try:
+                busy.destroy()
+            except tk.TclError:
+                pass
+            if err:
+                messagebox.showwarning(APP_NAME, err, parent=parent)
+                return finish()
+            if version_key(new) <= version_key(VERSION):
+                messagebox.showinfo(APP_NAME, f"You have the newest version of {APP_NAME} ({VERSION}).", parent=parent)
+                return finish()
+            if not messagebox.askyesno(APP_NAME, f"{APP_NAME} {new} is available (you have {VERSION}).\n\n"
+                                                 "Update now? Your settings, screenshots and recordings are kept.",
+                                       parent=parent):
+                return finish()
+            try:
+                path = install_update(code)
+            except Exception as e:  # noqa
+                messagebox.showerror(APP_NAME, f"Couldn't install the update, so nothing was changed.\n\n{e}", parent=parent)
+                return finish()
+            if any(getattr(ed, "dirty", False) for ed in self.editors):
+                messagebox.showinfo(APP_NAME, f"Updated to {APP_NAME} {new}.\n\nYou have a snip that isn't saved, so "
+                                              f"{APP_NAME} won't restart now. The new version starts the next time you open it.",
+                                    parent=parent)
+            elif messagebox.askyesno(APP_NAME, f"Updated to {APP_NAME} {new}.\n\nRestart {APP_NAME} now to use it?",
+                                     parent=parent):
+                try:
+                    self.root.destroy()
+                finally:
+                    os.execv(sys.executable, [sys.executable, path])
+            finish()
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_install_link(self, parent=None):
+        t = tk.Toplevel(parent or self.root)
+        t.title(f"Install link — {APP_NAME}")
+        t.resizable(False, False)
+        self.dialogs += 1
+
+        def close(e=None):
+            self.dialogs -= 1
+            t.destroy()
+            self.check_exit()
+        t.protocol("WM_DELETE_WINDOW", close)
+        t.bind("<Escape>", close)
+        f = ttk.Frame(t, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Install PiSnip on another Pi", font=("TkDefaultFont", 12, "bold")).pack(anchor="w")
+        ttk.Label(f, text="Open a Terminal on the Pi, paste this line and press Enter. It downloads the newest "
+                          "PiSnip from GitHub and installs it (it asks for your password once).",
+                  wraplength=520, justify="left", foreground="#555").pack(anchor="w", pady=(4, 8))
+        e = ttk.Entry(f, width=72, font=("DejaVu Sans Mono", 9))
+        e.insert(0, INSTALL_CMD)
+        e.configure(state="readonly")
+        e.pack(fill="x", ipady=4)
+        row = ttk.Frame(f)
+        row.pack(fill="x", pady=(10, 0))
+        msg = ttk.Label(row, text="", foreground="#107c10")
+
+        def copy(text, what):
+            t.clipboard_clear()
+            t.clipboard_append(text)
+            msg.configure(text=f"✓ {what} copied")
+        ttk.Button(row, text="Copy install command", style="Accent.TButton",
+                   command=lambda: copy(INSTALL_CMD, "Install command")).pack(side="left")
+        ttk.Button(row, text="Copy page link", command=lambda: copy(GITHUB_PAGE, "Page link")).pack(side="left", padx=6)
+        ttk.Button(row, text="Open GitHub page", command=lambda: __import__("webbrowser").open(GITHUB_PAGE)).pack(side="left")
+        msg.pack(side="left", padx=8)
+        ttk.Button(row, text="Close", command=close).pack(side="right")
 
     # ---------- window hiding during capture
     def hide_windows(self):
@@ -2878,10 +3044,20 @@ def main():
     ap.add_argument("--no-taskbar", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--make-icon", metavar="PNG", help=argparse.SUPPRESS)
     ap.add_argument("--version", action="version", version=f"{APP_NAME} {VERSION}")
+    ap.add_argument("--update", action="store_true", help="download and install the newest PiSnip from GitHub")
     args = ap.parse_args()
 
     if args.make_icon:
         make_icon_image(128).save(args.make_icon)
+        return
+    if args.update:
+        new, code, err = fetch_latest()
+        if err:
+            sys.exit(err)
+        if version_key(new) <= version_key(VERSION):
+            print(f"{APP_NAME} {VERSION} is the newest version.")
+            return
+        print(f"Updated {APP_NAME} {VERSION} -> {new}: {install_update(code)}")
         return
     if args.setup_hotkeys:
         print("\n".join(setup_hotkeys()))

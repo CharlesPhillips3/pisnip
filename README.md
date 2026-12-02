@@ -14,6 +14,16 @@ The full illustrated user manual is in [PiSnip-Manual.pdf](PiSnip-Manual.pdf).
 
 ## Install (on the Pi)
 
+**One line (easiest).** Open a Terminal on the Pi, paste this and press Enter (as yourself, not with sudo; it asks for your password once):
+
+```
+curl -fsSL https://raw.githubusercontent.com/CharlesPhillips3/pisnip/main/get.sh | bash
+```
+
+It downloads the newest PiSnip from this repo, fixes the Pi's clock first if it's wrong, and runs the installer. Inside PiSnip, **⋯ → Install link…** shows this line with a Copy button, for setting up another Pi.
+
+**Or by hand:**
+
 1. Download this repo to the Pi (green **Code** button → **Download ZIP**, or `git clone https://github.com/CharlesPhillips3/pisnip`) and unzip it.
 2. Open a Terminal in the unzipped folder and run:
 
@@ -32,6 +42,10 @@ If the taskbar icon doesn't show up straight away, log out and back in. If it's 
 | **Raspberry key + Shift + R** | Record the screen |
 
 If a shortcut doesn't respond straight away, log out and back in once.
+
+## Updating
+
+**⋯ → Check for updates** (or **Settings → Version → Check for updates**) asks GitHub for the newest PiSnip. If there's a newer one it installs it in a few seconds and offers to restart PiSnip. Your settings, screenshots and recordings are kept. The download is checked before it replaces anything, so a bad download can't break PiSnip. From a terminal: `pisnip --update`. Running the one-line install again also updates it.
 
 ## Features
 
@@ -82,4 +96,5 @@ pisnip --record        record the screen
 pisnip picture.png     open an image in the editor
 pisnip --setup-hotkeys re-create the keyboard shortcuts
 pisnip --setup-shortcuts re-create the desktop, taskbar and menu icons
+pisnip --update        install the newest version from GitHub
 ```
